@@ -24,6 +24,11 @@ All notable changes to this project are listed here. The format follows
 - Static checks: Error Prone and NullAway at compile time, and the layout of the code checked with ArchUnit: each feature with only its entry point in its own package, the rest in roles (`command`, `listener`, `placeholder`, `config`, `storage`) and concepts named after its domain, one level deep, 15 classes at most to a concept, and no circle between concepts.
 - Upgrade tests: the database each version leaves is frozen as a SQL dump under `src/test/resources/upgrade/`, and the build checks that the current version starts on it and reads its data back: on SQLite, and on MySQL and MariaDB in CI.
 
+### Changed
+
+- zMenu 1.2.0.0 is now the oldest version supported: its API broke with 1.1.
+- When a menu file is invalid at a reload, that menu stays as it was and the others are reloaded. None was before.
+
 ### Upgrading from a development build
 
 - The migrations history changed in #122: scripts are recorded by name, in `foliate_migrations`, instead of by position in `foliate_schema_history`. A database made by a development build from before that change no longer starts. No version was released with the old history, so the plugin does not upgrade it by itself, but the profiles can be kept: with the server stopped, run these statements on the database (`sqlite3 plugins/Foliate/data.db`, or the MySQL or MariaDB client). They work before the first failed start and after it.

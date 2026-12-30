@@ -63,6 +63,9 @@ regions on two threads whatever the machine, so that distant regions run in para
 production server. The jar to install elsewhere is the one in `build/libs/` without `-plain` in its
 name.
 
+zMenu 1.2 is not on Modrinth yet: give the server its jar with `-PzmenuJar=/path/to/zMenu.jar`, or
+leave both plugins out with `-Phooks=false`.
+
 ## Documentation
 
 The [wiki](https://github.com/pkhemae/foliate/wiki) has one page per topic.
@@ -79,7 +82,7 @@ The [wiki](https://github.com/pkhemae/foliate/wiki) has one page per topic.
 | --- | --- |
 | Server | Folia or Paper 26.2 |
 | Java | 25, downloaded by Gradle if missing |
-| Optional plugins | PlaceholderAPI 2.12.3+, zMenu 1.1.2.1+ |
+| Optional plugins | PlaceholderAPI 2.12.3+, zMenu 1.2.0.0+ |
 
 ## Status
 
