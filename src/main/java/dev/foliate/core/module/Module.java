@@ -34,7 +34,8 @@ public interface Module {
 
     /**
      * Re-reads whatever the module loaded at startup. A failed reload must leave the previous
-     * state in place, at least for what it could not read: the menus are replaced one by one.
+     * state in place, at least for what it could not read: a module that holds several independent
+     * things may replace them one by one.
      *
      * <p>When the plugin is disabled during a reload, the reloading thread is interrupted, and
      * shutdown waits for this method to return. A reload that waits, for a region or anything else,
