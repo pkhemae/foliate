@@ -8,8 +8,8 @@ import dev.foliate.core.scheduler.Schedulers;
 import dev.foliate.hooks.zmenu.command.MenuCommand;
 import dev.foliate.hooks.zmenu.menu.MenuException;
 import dev.foliate.hooks.zmenu.menu.Menus;
-import fr.maxlego08.menu.api.InventoryManager;
 import fr.maxlego08.menu.api.MenuPlugin;
+import fr.maxlego08.menu.api.menu.MenuService;
 import java.time.Duration;
 import java.util.List;
 import java.util.function.Supplier;
@@ -32,7 +32,7 @@ public final class ZMenuHook implements Module, SubcommandProvider {
     private static final Duration RELOAD_TIMEOUT = Duration.ofSeconds(10);
 
     private final MessageService messages;
-    private final Supplier<InventoryManager> zMenu;
+    private final Supplier<MenuService> zMenu;
     private final Menus menus;
 
     public ZMenuHook(Plugin plugin, Schedulers schedulers, MessageService messages) {
@@ -48,7 +48,7 @@ public final class ZMenuHook implements Module, SubcommandProvider {
             Plugin plugin,
             Schedulers schedulers,
             MessageService messages,
-            Supplier<InventoryManager> zMenu,
+            Supplier<MenuService> zMenu,
             Duration reloadTimeout) {
         this.messages = messages;
         this.zMenu = zMenu;

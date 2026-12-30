@@ -28,10 +28,15 @@ val mainClass = "$basePackage.FoliatePlugin"
 // The test servers get the plugins we integrate with, so hooks are exercised by default.
 // Pass -Phooks=false to start without them and check the plugin runs on its own.
 val withHooks: Boolean = providers.gradleProperty("hooks").map(String::toBoolean).getOrElse(true)
+// -PzmenuJar=/path/to/zMenu.jar gives the test servers that jar instead of the one on Modrinth, where
+// zMenu 1.2 is not published yet.
+val zmenuJar: String? = providers.gradleProperty("zmenuJar").orNull
 val testServerPlugins: Action<DownloadPluginsSpec> = Action {
     if (withHooks) {
         modrinth("placeholderapi", libs.versions.placeholderapi.get())
-        modrinth("zmenu", libs.versions.zmenu.get())
+        if (zmenuJar == null) {
+            modrinth("zmenu", libs.versions.zmenu.get())
+        }
     }
 }
 
@@ -304,6 +309,9 @@ runPaper.folia.registerTask {
 
 tasks.withType<RunServer>().configureEach {
     pluginJars(if (serverTest) serverTestJar else tasks.shadowJar)
+    if (withHooks && zmenuJar != null) {
+        pluginJars(file(zmenuJar))
+    }
     if (acceptEula) {
         jvmArgs("-Dcom.mojang.eula.agree=true")
     }

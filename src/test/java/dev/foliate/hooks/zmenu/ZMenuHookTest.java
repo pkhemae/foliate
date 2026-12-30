@@ -8,19 +8,20 @@ import dev.foliate.core.message.MessageService;
 import dev.foliate.core.module.ModuleManager;
 import dev.foliate.core.scheduler.ManualSchedulers;
 import dev.foliate.hooks.zmenu.menu.MenuException;
-import fr.maxlego08.menu.api.Inventory;
-import fr.maxlego08.menu.api.InventoryManager;
-import fr.maxlego08.menu.api.exceptions.InventoryException;
+import fr.maxlego08.menu.api.ZMenuKeys;
+import fr.maxlego08.menu.api.exception.InventoryException;
+import fr.maxlego08.menu.api.menu.Menu;
+import fr.maxlego08.menu.api.menu.MenuService;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.ConcurrentModificationException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import net.kyori.adventure.key.Key;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
 import org.junit.jupiter.api.AfterEach;
@@ -42,13 +43,11 @@ class ZMenuHookTest {
     private Plugin plugin;
     private MessageService messages;
     private boolean zMenuRejectsFiles;
-    /** zMenu's lookup fails, as it does when a reload changes its list while it is read. */
-    private volatile boolean zMenuLookupFails;
     /** How long loading a menu takes in the fake zMenu. */
     private volatile Duration loadTime = Duration.ZERO;
-    private final List<Inventory> registered = new ArrayList<>();
+    private final List<Menu> registered = new ArrayList<>();
     private final List<String> opened = new ArrayList<>();
-    private final List<Inventory> openedMenus = new ArrayList<>();
+    private final List<Menu> openedMenus = new ArrayList<>();
     /** Counted down when the fake zMenu starts loading a menu. */
     private volatile CountDownLatch loading = new CountDownLatch(1);
 
@@ -128,10 +127,10 @@ class ZMenuHookTest {
 
     /** A menu as zMenu names it: after its file, without the extension. */
     @SuppressWarnings("ReferenceEquality") // a proxy is equal to itself only, as Object is
-    private Inventory menu(String fileName) {
-        return (Inventory) Proxy.newProxyInstance(
+    private Menu menu(String fileName) {
+        return (Menu) Proxy.newProxyInstance(
                 getClass().getClassLoader(),
-                new Class<?>[] {Inventory.class},
+                new Class<?>[] {Menu.class},
                 (self, call, parameters) -> switch (call.getName()) {
                     case "equals" -> self == parameters[0];
                     case "hashCode" -> System.identityHashCode(self);
@@ -140,11 +139,16 @@ class ZMenuHookTest {
                 });
     }
 
+    /** What zMenu keeps a menu of this plugin under. */
+    private Key key(Menu menu) {
+        return ZMenuKeys.fileKey(plugin.getName(), menu.getFileName());
+    }
+
     /** Implements only the handful of zMenu methods the hook calls. */
     @SuppressWarnings("ReferenceEquality") // a proxy is equal to itself only, as Object is
-    private InventoryManager fakeZMenu() {
-        return (InventoryManager) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[] {InventoryManager.class}, (proxy, method, arguments) -> {
+    private MenuService fakeZMenu() {
+        return (MenuService) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[] {MenuService.class}, (proxy, method, arguments) -> {
                     switch (method.getName()) {
                         case "loadInventoryOrSaveResource" -> {
                             loading.countDown();
@@ -153,26 +157,24 @@ class ZMenuHookTest {
                                 throw new InventoryException("size must be a multiple of 9");
                             }
                             String file = Path.of((String) arguments[1]).getFileName().toString();
-                            Inventory inventory = menu(file.substring(0, file.length() - ".yml".length()));
-                            registered.add(inventory);
-                            return inventory;
-                        }
-                        case "getInventories" -> {
-                            return List.copyOf(registered);
+                            Menu loaded = menu(file.substring(0, file.length() - ".yml".length()));
+                            // zMenu puts it in the place of the menu of the same file.
+                            registered.removeIf(other -> other.getFileName().equals(loaded.getFileName()));
+                            registered.add(loaded);
+                            return loaded;
                         }
                         case "getInventory" -> {
-                            if (zMenuLookupFails) {
-                                throw new ConcurrentModificationException();
-                            }
                             return registered.stream()
-                                    .filter(menu -> menu.getFileName().equalsIgnoreCase((String) arguments[1]))
+                                    .filter(menu -> key(menu).equals(arguments[0]))
                                     .findFirst();
                         }
-                        case "deleteInventory" -> registered.remove(arguments[0]);
+                        case "deleteInventory" -> {
+                            return registered.removeIf(menu -> key(menu).equals(arguments[0]));
+                        }
                         case "deleteInventories" -> registered.clear();
-                        case "openInventory" -> {
+                        case "open" -> {
                             opened.add(((Player) arguments[0]).getName());
-                            openedMenus.add((Inventory) arguments[1]);
+                            openedMenus.add((Menu) arguments[1]);
                         }
                         default -> throw new UnsupportedOperationException(method.getName());
                     }
