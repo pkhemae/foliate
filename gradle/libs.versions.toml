@@ -16,7 +16,7 @@ sqlite-jdbc = "3.49.1.0"
 # Only for tests, like sqlite-jdbc: the driver of the MySQL and MariaDB servers the CI starts.
 mysql-connector = "26.10.0"
 placeholderapi = "2.12.3"
-zmenu = "1.1.2.1"
+zmenu = "1.2.0.0"
 
 # Static checks run by the compiler: Error Prone, with NullAway checking the @NullMarked packages.
 errorprone = "2.53.0"

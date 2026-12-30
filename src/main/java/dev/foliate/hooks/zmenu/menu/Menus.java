@@ -2,9 +2,10 @@ package dev.foliate.hooks.zmenu.menu;
 
 import dev.foliate.core.message.MessageService;
 import dev.foliate.core.scheduler.Schedulers;
-import fr.maxlego08.menu.api.Inventory;
-import fr.maxlego08.menu.api.InventoryManager;
-import fr.maxlego08.menu.api.exceptions.InventoryException;
+import fr.maxlego08.menu.api.ZMenuKeys;
+import fr.maxlego08.menu.api.exception.InventoryException;
+import fr.maxlego08.menu.api.menu.Menu;
+import fr.maxlego08.menu.api.menu.MenuService;
 import java.io.Serial;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -42,7 +43,7 @@ public final class Menus {
     private final Schedulers schedulers;
     private final MessageService messages;
     private final Duration reloadTimeout;
-    private volatile @Nullable InventoryManager manager;
+    private volatile @Nullable MenuService manager;
 
     /** @param reloadTimeout how long a reload waits for the global region to swap the menus */
     public Menus(Plugin plugin, Schedulers schedulers, MessageService messages, Duration reloadTimeout) {
@@ -52,16 +53,16 @@ public final class Menus {
         this.reloadTimeout = reloadTimeout;
     }
 
-    /** Loads every menu into zMenu, or none. */
-    public void load(InventoryManager manager) throws MenuException {
-        // Set before loading: if a menu fails, unload() is called and removes the ones before it.
+    /** Loads every menu into zMenu. */
+    public void load(MenuService manager) throws MenuException {
+        // Set before loading: if a menu fails, unload() is called and removes those that loaded.
         this.manager = manager;
         loadAll(manager);
     }
 
-    /** Loads the menus again, or keeps those there are when one of the files is invalid. */
+    /** Loads the menus again. One whose file is invalid stays as it was. */
     public void reload() throws MenuException {
-        InventoryManager manager = this.manager;
+        MenuService manager = this.manager;
         if (manager == null) {
             return;
         }
@@ -116,7 +117,7 @@ public final class Menus {
 
     /** Takes the menus out of zMenu. */
     public void unload() {
-        InventoryManager manager = this.manager;
+        MenuService manager = this.manager;
         if (manager != null) {
             // Forgotten before they are deleted: when the plugin is disabled while the server
             // runs, a player may be opening a menu on their own thread right now, and from here on
@@ -135,24 +136,17 @@ public final class Menus {
     public void open(Player player, String menu) {
         // Dropped when the player has left: nothing to open.
         schedulers.entity(player).executeOrDrop(() -> {
-            InventoryManager manager = this.manager;
+            MenuService manager = this.manager;
             if (manager == null) {
                 messages.send(player, "zmenu.unavailable");
                 return;
             }
             // As zMenu has it now, which a /zm reload may have replaced since it was loaded.
-            Optional<Inventory> inventory;
-            try {
-                inventory = MENUS.contains(menu) ? manager.getInventory(plugin, menu) : Optional.empty();
-            } catch (RuntimeException e) {
-                // zMenu keeps the menus in a plain list, which a reload on the global region
-                // may be changing right now: the player can simply try again.
-                plugin.getSLF4JLogger().debug("Looking up the menu '{}' in zMenu failed", menu, e);
-                messages.send(player, "zmenu.unavailable");
-                return;
-            }
-            if (inventory.isPresent()) {
-                manager.openInventory(player, inventory.get());
+            Optional<Menu> current = MENUS.contains(menu)
+                    ? manager.getInventory(ZMenuKeys.fileKey(plugin.getName(), menu))
+                    : Optional.empty();
+            if (current.isPresent()) {
+                manager.open(player, current.get());
             } else {
                 messages.send(player, "zmenu.unknown", Placeholder.unparsed("menu", menu));
             }
@@ -160,31 +154,40 @@ public final class Menus {
     }
 
     /**
-     * Replaces the menus with freshly loaded ones, or leaves everything as it was when one of the
-     * files is invalid. Must run on a tick thread.
+     * Replaces the menus with freshly loaded ones. One whose file is invalid stays as it was, and
+     * the others are replaced all the same. Must run on a tick thread.
      */
-    void swapMenus(InventoryManager manager) {
-        // The menus as zMenu has them now: a /zm reload may have replaced the ones loaded here.
-        List<Inventory> previous = List.copyOf(manager.getInventories(plugin));
+    void swapMenus(MenuService manager) {
         try {
             loadAll(manager);
         } catch (MenuException e) {
             throw new MenuLoadFailure(e);
         }
-        previous.forEach(manager::deleteInventory);
     }
 
-    /** Loads every menu, or none: the ones loaded before a failure are removed again. */
-    private void loadAll(InventoryManager manager) throws MenuException {
-        List<Inventory> loaded = new ArrayList<>();
+    /**
+     * Loads every menu, and only then fails, naming every file that is invalid. zMenu itself puts a
+     * menu in the place of the one of the same file, once it has read it: deleting those loaded
+     * before a failure would leave players without the menus they had. A menu it does not load,
+     * without an error, is one it does not have any more: its file turns it off, or needs
+     * something zMenu does not find, which zMenu then says in the console.
+     */
+    private void loadAll(MenuService manager) throws MenuException {
+        List<String> invalid = new ArrayList<>();
+        Exception cause = null;
         for (String menu : MENUS) {
             String file = "inventories/" + menu + ".yml";
             try {
-                loaded.add(manager.loadInventoryOrSaveResource(plugin, file));
+                if (manager.loadInventoryOrSaveResource(plugin, file) == null) {
+                    manager.deleteInventory(ZMenuKeys.fileKey(plugin.getName(), menu));
+                }
             } catch (InventoryException | RuntimeException e) {
-                loaded.forEach(manager::deleteInventory);
-                throw new MenuException(file + " could not be loaded: " + e.getMessage(), e);
+                invalid.add(file + " could not be loaded: " + e.getMessage());
+                cause = cause == null ? e : cause;
             }
+        }
+        if (cause != null) {
+            throw new MenuException(String.join("; ", invalid), cause);
         }
     }
 

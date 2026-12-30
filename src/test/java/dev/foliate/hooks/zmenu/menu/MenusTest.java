@@ -8,19 +8,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import dev.foliate.core.message.MessageService;
 import dev.foliate.core.scheduler.FoliaSchedulers;
 import dev.foliate.core.scheduler.ManualSchedulers;
-import fr.maxlego08.menu.api.Inventory;
-import fr.maxlego08.menu.api.InventoryManager;
-import fr.maxlego08.menu.api.exceptions.InventoryException;
+import fr.maxlego08.menu.api.ZMenuKeys;
+import fr.maxlego08.menu.api.exception.InventoryException;
+import fr.maxlego08.menu.api.menu.Menu;
+import fr.maxlego08.menu.api.menu.MenuService;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.ConcurrentModificationException;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.Plugin;
@@ -47,13 +48,13 @@ class MenusTest {
     private MessageService messages;
     private Menus menus;
     private boolean zMenuRejectsFiles;
-    /** zMenu's lookup fails, as it does when a reload changes its list while it is read. */
-    private volatile boolean zMenuLookupFails;
+    /** zMenu does not load the file, without an error, as it does for a menu turned off. */
+    private boolean zMenuIgnoresFiles;
     /** How long loading a menu takes in the fake zMenu. */
     private volatile Duration loadTime = Duration.ZERO;
-    private final List<Inventory> registered = new ArrayList<>();
+    private final List<Menu> registered = new ArrayList<>();
     private final List<String> opened = new ArrayList<>();
-    private final List<Inventory> openedMenus = new ArrayList<>();
+    private final List<Menu> openedMenus = new ArrayList<>();
     /** Counted down when the fake zMenu starts loading a menu. */
     private volatile CountDownLatch loading = new CountDownLatch(1);
 
@@ -83,7 +84,7 @@ class MenusTest {
     @Test
     void swappingReplacesTheOldMenusWithFreshOnes() throws Exception {
         menus.load(fakeZMenu());
-        Inventory before = registered.getFirst();
+        Menu before = registered.getFirst();
 
         menus.swapMenus(fakeZMenu());
 
@@ -94,7 +95,7 @@ class MenusTest {
     @Test
     void failedSwapKeepsThePreviousMenusUsable() throws Exception {
         menus.load(fakeZMenu());
-        Inventory before = registered.getFirst();
+        Menu before = registered.getFirst();
         PlayerMock player = server.addPlayer("Alex");
 
         zMenuRejectsFiles = true;
@@ -104,6 +105,17 @@ class MenusTest {
 
         assertEquals(List.of(before), registered);
         assertEquals(List.of("Alex"), opened);
+    }
+
+    /** A menu whose file turns it off is one players can no longer open. */
+    @Test
+    void swapTakesOutAMenuThatIsTurnedOff() throws Exception {
+        menus.load(fakeZMenu());
+
+        zMenuIgnoresFiles = true;
+        menus.swapMenus(fakeZMenu());
+
+        assertEquals(List.of(), registered);
     }
 
     @Test
@@ -117,23 +129,6 @@ class MenusTest {
         server.getScheduler().performTicks(1);
 
         assertTrue(registered.isEmpty());
-        assertTrue(opened.isEmpty());
-        assertTrue(plain(player).contains("not available"));
-    }
-
-    /**
-     * zMenu keeps the menus in a plain list: a lookup while a reload changes it on the global
-     * region can fail. The player is told menus are unavailable, instead of nothing happening.
-     */
-    @Test
-    void failedLookupTellsThePlayerMenusAreUnavailable() throws Exception {
-        menus.load(fakeZMenu());
-        PlayerMock player = server.addPlayer();
-        zMenuLookupFails = true;
-
-        menus.open(player, "example");
-        server.getScheduler().performTicks(1);
-
         assertTrue(opened.isEmpty());
         assertTrue(plain(player).contains("not available"));
     }
@@ -165,7 +160,7 @@ class MenusTest {
     @Test
     void menuReloadedByZMenuIsOpenedAsZMenuHasItNow() throws Exception {
         menus.load(fakeZMenu());
-        Inventory reloaded = zMenuReloads(registered.getFirst());
+        Menu reloaded = zMenuReloads(registered.getFirst());
         PlayerMock player = server.addPlayer("Alex");
 
         menus.open(player, "example");
@@ -190,7 +185,7 @@ class MenusTest {
         ManualSchedulers schedulers = new ManualSchedulers();
         Menus slow = new Menus(plugin, schedulers, messages, Duration.ofMillis(50));
         slow.load(fakeZMenu());
-        Inventory before = registered.getFirst();
+        Menu before = registered.getFirst();
 
         MenuException failure = assertThrows(MenuException.class, slow::reload);
         schedulers.tick(1);
@@ -208,7 +203,7 @@ class MenusTest {
         ManualSchedulers schedulers = new ManualSchedulers();
         Menus slow = new Menus(plugin, schedulers, messages, Duration.ofSeconds(1));
         slow.load(fakeZMenu());
-        Inventory before = registered.getFirst();
+        Menu before = registered.getFirst();
         // Longer than the timeout: the reload gives up waiting while the swap runs.
         loadTime = Duration.ofMillis(1500);
 
@@ -237,7 +232,7 @@ class MenusTest {
         ManualSchedulers schedulers = new ManualSchedulers();
         Menus slow = new Menus(plugin, schedulers, messages, Duration.ofSeconds(10));
         slow.load(fakeZMenu());
-        Inventory before = registered.getFirst();
+        Menu before = registered.getFirst();
 
         Thread.currentThread().interrupt();
         MenuException failure = assertThrows(MenuException.class, slow::reload);
@@ -253,19 +248,19 @@ class MenusTest {
     }
 
     /** What zMenu's reloadInventory does: deletes the menu and loads its file again. */
-    private Inventory zMenuReloads(Inventory menu) {
+    private Menu zMenuReloads(Menu menu) {
         registered.remove(menu);
-        Inventory fresh = menu(menu.getFileName());
+        Menu fresh = menu(menu.getFileName());
         registered.add(fresh);
         return fresh;
     }
 
     /** A menu as zMenu names it: after its file, without the extension. */
     @SuppressWarnings("ReferenceEquality") // a proxy is equal to itself only, as Object is
-    private Inventory menu(String fileName) {
-        return (Inventory) Proxy.newProxyInstance(
+    private Menu menu(String fileName) {
+        return (Menu) Proxy.newProxyInstance(
                 getClass().getClassLoader(),
-                new Class<?>[] {Inventory.class},
+                new Class<?>[] {Menu.class},
                 (self, call, parameters) -> switch (call.getName()) {
                     case "equals" -> self == parameters[0];
                     case "hashCode" -> System.identityHashCode(self);
@@ -274,11 +269,16 @@ class MenusTest {
                 });
     }
 
+    /** What zMenu keeps a menu of this plugin under. */
+    private Key key(Menu menu) {
+        return ZMenuKeys.fileKey(plugin.getName(), menu.getFileName());
+    }
+
     /** Implements only the handful of zMenu methods the menus calls. */
     @SuppressWarnings("ReferenceEquality") // a proxy is equal to itself only, as Object is
-    private InventoryManager fakeZMenu() {
-        return (InventoryManager) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[] {InventoryManager.class}, (proxy, method, arguments) -> {
+    private MenuService fakeZMenu() {
+        return (MenuService) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[] {MenuService.class}, (proxy, method, arguments) -> {
                     switch (method.getName()) {
                         case "loadInventoryOrSaveResource" -> {
                             loading.countDown();
@@ -286,27 +286,28 @@ class MenusTest {
                             if (zMenuRejectsFiles) {
                                 throw new InventoryException("size must be a multiple of 9");
                             }
+                            if (zMenuIgnoresFiles) {
+                                return null;
+                            }
                             String file = Path.of((String) arguments[1]).getFileName().toString();
-                            Inventory inventory = menu(file.substring(0, file.length() - ".yml".length()));
-                            registered.add(inventory);
-                            return inventory;
-                        }
-                        case "getInventories" -> {
-                            return List.copyOf(registered);
+                            Menu loaded = menu(file.substring(0, file.length() - ".yml".length()));
+                            // zMenu puts it in the place of the menu of the same file.
+                            registered.removeIf(other -> other.getFileName().equals(loaded.getFileName()));
+                            registered.add(loaded);
+                            return loaded;
                         }
                         case "getInventory" -> {
-                            if (zMenuLookupFails) {
-                                throw new ConcurrentModificationException();
-                            }
                             return registered.stream()
-                                    .filter(menu -> menu.getFileName().equalsIgnoreCase((String) arguments[1]))
+                                    .filter(menu -> key(menu).equals(arguments[0]))
                                     .findFirst();
                         }
-                        case "deleteInventory" -> registered.remove(arguments[0]);
+                        case "deleteInventory" -> {
+                            return registered.removeIf(menu -> key(menu).equals(arguments[0]));
+                        }
                         case "deleteInventories" -> registered.clear();
-                        case "openInventory" -> {
+                        case "open" -> {
                             opened.add(((Player) arguments[0]).getName());
-                            openedMenus.add((Inventory) arguments[1]);
+                            openedMenus.add((Menu) arguments[1]);
                         }
                         default -> throw new UnsupportedOperationException(method.getName());
                     }
